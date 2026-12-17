@@ -240,8 +240,14 @@ class BotTravian:
 
     @staticmethod
     def field_xpath(i):
-        """XPath o ruong thu i (ho tro ca url moi /slot?id= va url cu /build.php?id=)."""
-        return f"""//a[@href='/slot?id={i}' or @href='/build.php?id={i}']"""
+        """XPath o ruong thu i (1..18).
+
+        Tim theo class 'buildingSlot{i}' thay vi href, vi Travian doi href lien tuc
+        (build.php?id= -> slot?id= -> building?id=<gid>&inslot=<i>). Dung concat(' ', @class, ' ')
+        de 'buildingSlot1' khong khop nham 'buildingSlot10'.
+        """
+        return ("//div[@id='resourceFieldContainer']//a[contains(concat(' ', normalize-space(@class), ' '), "
+                f"' buildingSlot{i} ')]")
 
     def sim(self):
         if not self.open_sim_village():
