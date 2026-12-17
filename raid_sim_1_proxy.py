@@ -119,7 +119,7 @@ class BotTravian:
         self.driver.normalize_window()
 
     def url(self, path=""):
-        """Tao url day du tu SERVER_URL, vd: self.url('dorf1.php')."""
+        """Tao url day du tu SERVER_URL, vd: self.url('resources')."""
         return f"{self.base_url}/{path.lstrip('/')}"
 
     def human_click(self, element):
@@ -198,64 +198,91 @@ class BotTravian:
             print('Khong click duoc all farm')
             pass
 
-    def open_sim_village(self):
-        """Mo trang mo tai nguyen (dorf1) cua lang SIM bang cach click vao ten lang."""
+    # Cac o mo tai nguyen tren trang /resources, vd:
+    # <a href="/building?id=1&inslot=1" class="good level ... level0" data-aid="1">
+    FIELD_XPATH = "//div[@id='resourceFieldContainer']//a[contains(@class,'resourceField')]"
+    UPGRADE_BUTTON_XPATH = ("//button[contains(@class,'textButtonV1') and contains(@class,'green')"
+                            " and contains(@class,'build')]")
+
+    def current_village_name(self):
         try:
-            self.driver.get(self.url('dorf1.php'), wait_load=True)
+            return self.driver.execute_script(
+                "const i = document.querySelector('#villageName input');"
+                "return i ? i.value.trim() : '';")
+        except Exception:
+            return ''
+
+    def open_sim_village(self):
+        """Mo trang mo tai nguyen (/resources) cua lang SIM bang cach click vao ten lang.
+
+        Tra ve True neu dang dung o trang mo tai nguyen cua dung lang SIM.
+        """
+        try:
+            self.driver.get(self.url('resources'), wait_load=True)
             self.randomsleep(1)
-            village = self.driver.find_element(
-                By.XPATH, f"""//*[normalize-space(text())='{self.sim_village}']""", timeout=10)
-            self.human_click(village)
-            self.randomsleep(1)
-            dorf = self.driver.find_element(By.XPATH, """//a[@href='/dorf1.php']""", timeout=10)
-            self.human_click(dorf)
-            self.randomsleep(1)
-        except:
-            print(f'Khong mo duoc lang {self.sim_village}')
+            if self.current_village_name() != self.sim_village:
+                village = self.driver.find_element(
+                    By.XPATH,
+                    "//div[contains(@class,'listEntry') and contains(@class,'village')]"
+                    f"//span[contains(@class,'name') and normalize-space(.)='{self.sim_village}']",
+                    timeout=10)
+                self.human_click(village)
+                self.randomsleep(1)
+            if '/resources' not in self.driver.current_url:
+                tab = self.driver.find_element(By.XPATH, "//a[contains(@class,'resourceView')]", timeout=10)
+                self.human_click(tab)
+                self.randomsleep(1)
+        except Exception as e:
+            print(f'Khong mo duoc lang {self.sim_village}: {e}')
+        if self.current_village_name() != self.sim_village or '/resources' not in self.driver.current_url:
+            print(f'Khong o dung trang mo tai nguyen cua lang {self.sim_village}, bo qua lan sim nay')
+            return False
+        return True
+
+    def resource_fields(self):
+        """Doc 18 o mo: tra ve list (level, slot, href) cua cac o dang nang cap duoc (class 'good')."""
+        rows = self.driver.execute_script(
+            "return Array.from(document.querySelectorAll('#resourceFieldContainer a.resourceField'))"
+            ".map(a => [a.getAttribute('data-aid'), a.className, a.getAttribute('href')]);") or []
+        fields = []
+        for slot, cls, href in rows:
+            classes = str(cls).split()
+            if 'good' not in classes or not slot:
+                continue
+            levels = [int(m.group(1)) for c in classes for m in [re.fullmatch(r'level(\d+)', c)] if m]
+            fields.append((levels[-1] if levels else 0, int(slot), href))
+        return fields
 
     def sim(self):
-        self.open_sim_village()
-        upgrade = []
-        for i in range(1, 19):
+        if not self.open_sim_village():
+            return
+        upgrade = sorted(self.resource_fields())[:2]
+        done = 0
+        for level, slot, href in upgrade:
             try:
-                button = self.driver.find_element(By.XPATH, f"""//a[@href='/build.php?id={i}']""", timeout=10)
-                button_class = self.driver.execute_script('return arguments[0].className;', button)
-                button_class = str(button_class).strip()
-
-                #print(button_class)
-
-                if button_class[:4] == 'good':
-                    lver = re.findall(r'level(\d+)', button_class.replace(' ', ''))
-                    level = int(lver[-1]) if lver else 0
-                    upgrade.append((level, i))
-            except:
-                pass
-        upgrade.sort()
-        #print(upgrade)
-        upgrade = upgrade[:2]
-        #print(upgrade)
-        for _, bton in upgrade:
-            try:
-                button = self.driver.find_element(By.XPATH, f"""//a[@href='/build.php?id={bton}']""", timeout=10)
-                self.human_click(button)
+                field = self.driver.find_element(By.XPATH, f"{self.FIELD_XPATH}[@data-aid='{slot}']", timeout=10)
+                self.human_click(field)
                 time.sleep(2)
-                butoonup = self.driver.find_element(By.XPATH, """//button[@class='textButtonV1 green build']""", timeout=3)
+                if f'inslot={slot}' not in self.driver.current_url and '/building' not in self.driver.current_url:
+                    # click khong chuyen trang (bi lop khac che) -> vao thang link cua o
+                    self.driver.get(self.url(href), wait_load=True)
+                    time.sleep(2)
+                butoonup = self.driver.find_element(By.XPATH, self.UPGRADE_BUTTON_XPATH, timeout=5)
                 self.human_click(butoonup)
                 time.sleep(2)
-            except:
-                pass
+                done += 1
+                print(f'Da nang cap o {slot} (level {level} -> {level + 1})')
+            except Exception as e:
+                print(f'Khong nang cap duoc o {slot}: {e}')
             time.sleep(2)
-            try:
-                self.driver.refresh()
-                self.open_sim_village()
-            except:
-                pass
-        print('Da sim lang')
+            if not self.open_sim_village():
+                break
+        print(f'Da sim lang ({done} o duoc nang cap)')
 
     def trangchu(self):
         if self.dangnhap:
             self.driver.refresh()
-            self.driver.get(self.url('dorf1.php'), wait_load=True)
+            self.driver.get(self.url('resources'), wait_load=True)
             self.randomsleep()
             return True
         else:
